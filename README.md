@@ -46,3 +46,20 @@ npm audit --audit-level=moderate
 InvoiceForge also compares 600 deterministic vectors against an independent Python Fraction oracle, including per-line rounding and cumulative credit-tax allocation.
 
 [Architecture](docs/ARCHITECTURE.md) · [Executed evidence](docs/TEST_EVIDENCE.md) · [Dependency advisory snapshot](docs/DEPENDENCY_AUDIT.json) · [History provenance](docs/HISTORY_PROVENANCE.md)
+
+## Deployment and boundaries
+
+Tax rates and invoice layouts are illustrative, not Rwanda statutory guidance or invoice certification. Credit notes in this build are capped by remaining unpaid balance and original line quantities; paid-invoice refunds/overpayment liabilities, foreign currency, tax filing, client provisioning and payment reversal workflows are not implemented. Document numbers are gapless within the app's committed issue path, per kind/year; database owners can bypass controls. A serialized counter trades throughput for continuity. No distributed retry queue or high-volume issuance/load result is claimed.
+
+Docker/Compose manifests are provided but were **not executed** in this sandbox. Rebuild the checked-in frontend export before packaging frontend changes. Provision production identity, reviewed schema migrations, a least-privilege runtime role, TLS, secret management, backup/restore drills, monitoring and independent load/security testing before using real data. The provided schema initialization is a demonstration bootstrap, not a production migration history.
+
+**Publication:** Pending renewed authentication. Planned personal owner `SamDivin`, visibility **Public**. No organization, Q4 remote, historical commit graph, PR or Issue has been created by this batch.
+
+### PostgreSQL / Compose
+
+```sh
+DATABASE_URL=postgresql://app:password@localhost:5432/invoiceforge npm start
+DB_PASSWORD=<hex-secret> DEMO_PASSWORD=<demo-secret> docker compose up --build
+```
+
+Use URL-encoded connection credentials when necessary. The sample Compose uses a database-owner demo login; replace it with separated migrations and least-privilege grants for real deployments.
