@@ -30,3 +30,19 @@ Browser APIs use same-origin relative URLs; the service binds `0.0.0.0`, port `4
 
 ## Authentication
 
+The selector lists seeded demo accounts. Default password: `demo-progress2023`, or DEMO_PASSWORD before the first seed. Password changes do not rotate existing database hashes automatically. Scrypt password hashes, opaque one-hour HttpOnly/SameSite sessions, Origin checks, required non-bearer mutation headers and role checks protect the showcase. Production mode requires explicit DEMO_AUTH_ENABLED=true, which opts into demo identity—not production readiness. No external SSO, account registration or secret vault is wired.
+
+## Verification
+
+```sh
+npm run typecheck
+npm test
+ADMIN_DATABASE_URL=postgresql://admin:password@localhost:5432/postgres npm run test:postgres
+npm audit --audit-level=moderate
+```
+
+**7 integration cases pass on each of PGlite and PostgreSQL 17.12.** The real-PostgreSQL runner uses random isolated databases and removes them in finally. PostgreSQL test provisioning needs CREATE DATABASE; ShiftGrid needs btree_gist installation privilege during schema bootstrap. Never run destructive tests against production.
+
+InvoiceForge also compares 600 deterministic vectors against an independent Python Fraction oracle, including per-line rounding and cumulative credit-tax allocation.
+
+[Architecture](docs/ARCHITECTURE.md) · [Executed evidence](docs/TEST_EVIDENCE.md) · [Dependency advisory snapshot](docs/DEPENDENCY_AUDIT.json) · [History provenance](docs/HISTORY_PROVENANCE.md)
