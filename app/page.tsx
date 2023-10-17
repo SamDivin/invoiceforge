@@ -176,3 +176,181 @@ export default function Page() {
                 <label className="field">
                   Client for a new draft
                   <select
+                    value={client}
+                    onChange={(e) => setClient(e.target.value)}
+                  >
+                    {data.clients.map((c: any) => (
+                      <option value={c.id} key={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="cta light"
+                  disabled={s.busy || !editable}
+                  onClick={() =>
+                    void s.action(async () => {
+                      const milestone = data.milestones.find(
+                          (m: any) => m.client_id === client,
+                        ),
+                        r = await command("documents", {
+                          clientId: client,
+                          dueOn: new Date(Date.now() + 14 * 86400000)
+                            .toISOString()
+                            .slice(0, 10),
+                          lines: [
+                            {
+                              milestoneId: milestone.id,
+                              description: milestone.name,
+                              quantity: 1,
+                              unitRwf: 150000,
+                              taxBps: 1800,
+                            },
+                          ],
+                        });
+                      await load(r.id);
+                      s.setMessage(
+                        "Draft created. No invoice number has been consumed.",
+                      );
+                    })
+                  }
+                >
+                  Start a fresh draft
+                  <Arrow />
+                </button>
+              </section>
+              <section className="card">
+                <div className="card-head">
+                  <h2>Your documents</h2>
+                  <span className="pill">{data.documents.length}</span>
+                </div>
+                {data.documents.map((d: any) => (
+                  <button
+                    key={d.id}
+                    className={
+                      "doc-tile " + (selected === d.id ? "chosen" : "")
+                    }
+                    onClick={() =>
+                      void s.action(async () => {
+                        setSelected(d.id);
+                        setLineId("");
+                        setDetail(await s.api("documents/" + d.id));
+                      })
+                    }
+                  >
+                    <span className="row">
+                      <b>{d.number ?? "Unnumbered draft"}</b>
+                      <span
+                        className={
+                          "pill " + (d.status === "ISSUED" ? "ok" : "")
+                        }
+                      >
+                        {d.kind === "CREDIT_NOTE" ? "CREDIT" : d.status}
+                      </span>
+                    </span>
+                    <small>
+                      {d.client_name} ·{" "}
+                      {d.total_rwf
+                        ? money(d.total_rwf) + " RWF"
+                        : "Ready to shape"}
+                    </small>
+                  </button>
+                ))}
+              </section>
+            </aside>
+            <section className="card invoice-paper print-card">
+              {tab === "Documents" ? (
+                <>
+                  <span className="eyebrow">THE COMPLETE REGISTER</span>
+                  <h2>Good work, on record.</h2>
+                  <p className="muted">
+                    Choose a draft, issued invoice or linked correction to open
+                    its exact document view.
+                  </p>
+                  {data.documents.map((d: any) => (
+                    <button
+                      className="doc-tile"
+                      key={d.id}
+                      onClick={() =>
+                        void s.action(async () => {
+                          setSelected(d.id);
+                          setLineId("");
+                          setDetail(await s.api("documents/" + d.id));
+                          setTab("Workspace");
+                        })
+                      }
+                    >
+                      <span className="row">
+                        <b>{d.number ?? "Unnumbered draft"}</b>
+                        <span className="pill">
+                          {d.kind.replaceAll("_", " ")} / {d.status}
+                        </span>
+                      </span>
+                      <small>
+                        {d.client_name} ·{" "}
+                        {d.total_rwf
+                          ? money(d.total_rwf) + " RWF"
+                          : "Not issued"}
+                      </small>
+                    </button>
+                  ))}
+                </>
+              ) : tab === "Activity" ? (
+                <>
+                  <span className="eyebrow">THE AUDIT RECEIPTS</span>
+                  <h2>A record of every decision.</h2>
+                  <div className="log">
+                    {data.events.map((e: any) => (
+                      <p key={e.id}>
+                        <b>{e.event.replaceAll("_", " ")}</b>
+                        <br />
+                        <span className="muted">
+                          {e.actor} · {new Date(e.created_at).toLocaleString()}
+                        </span>
+                      </p>
+                    ))}
+                  </div>
+                </>
+              ) : doc ? (
+                <>
+                  <div className="paper-brand">
+                    <span className="mini-avatar">↗</span>
+                    <b>KW / INDEPENDENT STUDIO</b>
+                    <span className="paper-seal">✳</span>
+                  </div>
+                  <div className="row paper-title">
+                    <div>
+                      <span className="eyebrow">
+                        {doc.kind === "CREDIT_NOTE"
+                          ? "FORMAL CORRECTION"
+                          : "FOR THE WORK THAT MOVES THINGS FORWARD"}
+                      </span>
+                      <h2>
+                        {doc.kind === "CREDIT_NOTE"
+                          ? "Credit note."
+                          : "Invoice."}
+                      </h2>
+                    </div>
+                    <span
+                      className={
+                        "pill " + (doc.status === "ISSUED" ? "ok" : "warn")
+                      }
+                    >
+                      {doc.status === "ISSUED"
+                        ? "LOCKED AT ISSUE"
+                        : "DRAFT / EDITABLE"}
+                    </span>
+                  </div>
+                  <div className="paper-meta">
+                    <div>
+                      <small>BILLED TO</small>
+                      <b>
+                        {
+                          data.clients.find((c: any) => c.id === doc.client_id)
+                            ?.name
+                        }
+                      </b>
+                      <p>
+                        {
+                          data.clients.find((c: any) => c.id === doc.client_id)
