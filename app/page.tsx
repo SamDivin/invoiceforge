@@ -532,3 +532,182 @@ export default function Page() {
                               expectedRevision: doc.revision,
                             });
                             await load();
+                            s.setMessage(
+                              "Invoice issued. Header, lines and snapshot are now locked.",
+                            );
+                          })
+                        }
+                      >
+                        Issue & lock invoice
+                        <Arrow />
+                      </button>
+                      <p className="disclaimer">
+                        Issuing is final. Corrections use a linked credit
+                        note—not a quiet edit.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="balance">
+                        <span className="eyebrow">
+                          {doc.kind === "INVOICE"
+                            ? "UNPAID BALANCE"
+                            : "CREDIT TOTAL"}{" "}
+                          / RWF
+                        </span>
+                        <strong>
+                          {money(
+                            doc.kind === "INVOICE" ? balance : doc.total_rwf,
+                          )}
+                        </strong>
+                      </div>
+                      <button className="cta" onClick={() => window.print()}>
+                        Print / save PDF
+                        <Arrow />
+                      </button>
+                      {doc.kind === "INVOICE" && editable && (
+                        <>
+                          <label className="field">
+                            Receipt amount · RWF
+                            <input
+                              type="number"
+                              min="1"
+                              max={balance}
+                              value={amount}
+                              onChange={(e) => setAmount(e.target.value)}
+                              placeholder="Amount received"
+                            />
+                          </label>
+                          <button
+                            className="cta light"
+                            disabled={s.busy || !amount || balance <= 0}
+                            onClick={() =>
+                              void s.action(async () => {
+                                await command(
+                                  "documents/" + selected + "/payments",
+                                  {
+                                    amountRwf: Number(amount),
+                                    reference:
+                                      "Studio receipt " +
+                                      new Date().toISOString().slice(0, 10),
+                                    receivedOn: new Date()
+                                      .toISOString()
+                                      .slice(0, 10),
+                                  },
+                                );
+                                setAmount("");
+                                await load();
+                                s.setMessage(
+                                  "Payment receipt recorded. The issued invoice is unchanged.",
+                                );
+                              })
+                            }
+                          >
+                            Record a receipt
+                            <Arrow />
+                          </button>
+                          <hr />
+                          <h3>A formal correction.</h3>
+                          <label className="field">
+                            Credit source line
+                            <select
+                              value={lineId}
+                              onChange={(e) => setLineId(e.target.value)}
+                            >
+                              {detail.lines.map((l: any) => (
+                                <option value={l.id} key={l.id}>
+                                  {l.description}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            Quantity to credit
+                            <input
+                              type="number"
+                              min="1"
+                              max={currentLine?.quantity ?? 1}
+                              value={creditQty}
+                              onChange={(e) => setCreditQty(e.target.value)}
+                            />
+                          </label>
+                          <label className="field">
+                            Reason
+                            <input
+                              value={reason}
+                              onChange={(e) => setReason(e.target.value)}
+                            />
+                          </label>
+                          <button
+                            className="cta"
+                            disabled={s.busy || balance <= 0}
+                            onClick={() =>
+                              void s.action(async () => {
+                                const r = await command(
+                                  "documents/" + selected + "/credits",
+                                  {
+                                    reason,
+                                    lines: [
+                                      {
+                                        sourceLineId: currentLine.id,
+                                        quantity: Number(creditQty),
+                                      },
+                                    ],
+                                  },
+                                );
+                                await load(r.id);
+                                s.setMessage(
+                                  "Linked credit note issued. Original pricing retained.",
+                                );
+                              })
+                            }
+                          >
+                            Issue linked credit note
+                            <Arrow />
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+              <section className="card timeline-card">
+                <span className="eyebrow">A CALMER WAY TO GET PAID</span>
+                <div className="protocol-light">
+                  <b>01</b>
+                  <span>
+                    Draft with intention
+                    <small>Milestone-linked line items</small>
+                  </span>
+                </div>
+                <div className="protocol-light">
+                  <b>02</b>
+                  <span>
+                    Issue with confidence
+                    <small>Gapless numbers + frozen snapshot</small>
+                  </span>
+                </div>
+                <div className="protocol-light">
+                  <b>03</b>
+                  <span>
+                    Reconcile openly
+                    <small>Payments + linked credit notes</small>
+                  </span>
+                </div>
+                <p className="disclaimer">
+                  Illustrative tax settings. Not a statutory invoice
+                  certification or payment gateway.
+                </p>
+              </section>
+            </aside>
+          </div>
+          <footer className="foot">
+            <span>INVOICE.FORGE / THE BUSINESS OF GOOD WORK</span>
+            <span>22 / 48 · NEXT.JS + NESTJS + POSTGRESQL</span>
+            <span>DEMO STUDIO · ILLUSTRATIVE TAX</span>
+          </footer>
+        </>
+      )}
+    </main>
+  );
+}
