@@ -354,3 +354,181 @@ export default function Page() {
                       <p>
                         {
                           data.clients.find((c: any) => c.id === doc.client_id)
+                            ?.address
+                        }
+                      </p>
+                    </div>
+                    <div>
+                      <small>DOCUMENT NUMBER</small>
+                      <b>{doc.number ?? "Assigned on issue"}</b>
+                      <p>Due {String(doc.due_on).slice(0, 10)}</p>
+                    </div>
+                  </div>
+                  <div className="line-head">
+                    <span>MILESTONE / DESCRIPTION</span>
+                    <span>AMOUNT · RWF</span>
+                  </div>
+                  {totals?.lines.map((l: any) => (
+                    <div className="invoice-line" key={l.id}>
+                      <div>
+                        <span className="eyebrow">
+                          {data.milestones.find(
+                            (m: any) => m.id === l.milestone_id,
+                          )?.name ?? "Linked correction"}
+                        </span>
+                        <b>{l.description}</b>
+                        <small>
+                          {l.quantity} × {money(l.unit_rwf)} · {l.tax_bps / 100}
+                          % tax
+                        </small>
+                      </div>
+                      <strong>{money(l.subtotalRwf)}</strong>
+                    </div>
+                  ))}
+                  <div className="invoice-totals">
+                    <div className="row">
+                      <span>Subtotal</span>
+                      <b>{money(totals?.subtotalRwf ?? 0)}</b>
+                    </div>
+                    <div className="row">
+                      <span>Tax / per-line half-even</span>
+                      <b>{money(totals?.taxRwf ?? 0)}</b>
+                    </div>
+                    <div className="row grand">
+                      <span>
+                        {doc.kind === "CREDIT_NOTE"
+                          ? "Credit total"
+                          : "Total due"}{" "}
+                        <small>RWF</small>
+                      </span>
+                      <strong>{money(totals?.totalRwf ?? 0)}</strong>
+                    </div>
+                  </div>
+                  {doc.parent_id && (
+                    <p className="muted">
+                      Linked to invoice{" "}
+                      {data.documents.find((d: any) => d.id === doc.parent_id)
+                        ?.number ?? doc.parent_id}
+                      . Original document remains unchanged.
+                    </p>
+                  )}
+                  <div className="paper-note-bottom">
+                    <h3>Thank you for the trust.</h3>
+                    <p>
+                      This document is a shared understanding of the work.
+                      Questions? Let’s talk before the next milestone.
+                    </p>
+                  </div>
+                  {doc.status === "ISSUED" && (
+                    <div className="integrity-stamp">
+                      <span>✓</span>
+                      <div>
+                        <b>
+                          {detail.snapshotVerified
+                            ? "Snapshot integrity verified"
+                            : "Snapshot verification failed"}
+                        </b>
+                        <code>{doc.digest}</code>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="empty">
+                  Start with a draft. Good things take shape here.
+                </div>
+              )}
+            </section>
+            <aside className="stack no-print">
+              {doc && (
+                <section className="card">
+                  <span className="eyebrow">
+                    {doc.status === "DRAFT"
+                      ? "SHAPE THE DETAILS"
+                      : "THE NEXT RIGHT ACTION"}
+                  </span>
+                  <h2>
+                    {doc.status === "DRAFT"
+                      ? "A little precision."
+                      : "Issued means immutable."}
+                  </h2>
+                  {doc.status === "DRAFT" ? (
+                    <>
+                      <label className="field">
+                        Milestone line
+                        <select
+                          value={lineId}
+                          onChange={(e) => setLineId(e.target.value)}
+                        >
+                          {detail.lines.map((l: any) => (
+                            <option value={l.id} key={l.id}>
+                              {l.description}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        Description
+                        <input
+                          value={desc}
+                          onChange={(e) => setDesc(e.target.value)}
+                        />
+                      </label>
+                      <div className="field-row">
+                        <label className="field">
+                          Quantity
+                          <input
+                            type="number"
+                            min="1"
+                            max="1000"
+                            value={qty}
+                            onChange={(e) => setQty(e.target.value)}
+                          />
+                        </label>
+                        <label className="field">
+                          Unit price · RWF
+                          <input
+                            type="number"
+                            min="1"
+                            max="1000000000"
+                            value={unit}
+                            onChange={(e) => setUnit(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                      <button
+                        className="chip"
+                        disabled={s.busy || !editable}
+                        onClick={() =>
+                          void s.action(async () => {
+                            await s.api(
+                              "documents/" +
+                                selected +
+                                "/lines/" +
+                                currentLine.id,
+                              {
+                                milestoneId: currentLine.milestone_id,
+                                description: desc,
+                                quantity: Number(qty),
+                                unitRwf: Number(unit),
+                                taxBps: currentLine.tax_bps,
+                                expectedRevision: doc.revision,
+                              },
+                              "PATCH",
+                            );
+                            await load();
+                            s.setMessage("Draft details saved.");
+                          })
+                        }
+                      >
+                        Save draft details
+                      </button>
+                      <button
+                        className="cta"
+                        disabled={s.busy || !editable}
+                        onClick={() =>
+                          void s.action(async () => {
+                            await command("documents/" + selected + "/issue", {
+                              expectedRevision: doc.revision,
+                            });
+                            await load();
