@@ -16,3 +16,10 @@ services:
     ports: ["4022:4022"]
     environment:
       DATABASE_URL: postgresql://progression:${DB_PASSWORD}@database:5432/invoiceforge
+      DEMO_AUTH_ENABLED: 'true'
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD}
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  database:
