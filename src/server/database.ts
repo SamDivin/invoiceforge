@@ -12,3 +12,17 @@ export interface Database extends Tx {
   close(): Promise<void>;
 }
 export async function openDatabase(): Promise<Database> {
+  if (process.env.DATABASE_URL) {
+    const pool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 4,
+    });
+    const adapt = (client: pg.Pool | pg.PoolClient): Tx => ({
+      query: async <T>(sql: string, params?: unknown[]) => ({
+        rows: (await client.query(sql, params)).rows as T[],
+      }),
+      exec: (sql: string) => client.query(sql),
+    });
+    const api = adapt(pool);
+    return {
+      ...api,
