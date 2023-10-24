@@ -26,3 +26,17 @@ export async function openDatabase(): Promise<Database> {
     const api = adapt(pool);
     return {
       ...api,
+      transaction: async (fn) => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          const value = await fn(adapt(client));
+          await client.query("COMMIT");
+          return value;
+        } catch (e) {
+          await client.query("ROLLBACK");
+          throw e;
+        } finally {
+          client.release();
+        }
+      },
