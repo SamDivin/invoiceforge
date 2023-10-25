@@ -279,3 +279,143 @@ export async function createService(
                     [l.milestoneId, d.clientId],
                   )
                 ).rows.length
+              )
+                fail(400, "MILESTONE_CLIENT_MISMATCH");
+              await tx.query(
+                "INSERT INTO document_lines(id,document_id,milestone_id,description,quantity,unit_rwf,tax_bps) VALUES($1,$2,$3,$4,$5,$6,$7)",
+                [
+                  id + "-line-" + String(i + 1).padStart(2, "0"),
+                  id,
+                  l.milestoneId,
+                  l.description,
+                  l.quantity,
+                  l.unitRwf,
+                  l.taxBps,
+                ],
+              );
+            }
+            await audit(tx, user, "DRAFT_CREATED", { id });
+            return { id };
+          },
+        );
+      },
+    },
+    {
+      method: "PATCH",
+      path: "documents/:id/lines/:lineId",
+      roles: ["ADMIN", "BILLING"],
+      handle: async ({ req, user }) => {
+        const d = LineInput.extend({
+          expectedRevision: z.number().int().positive(),
+        })
+          .strict()
+          .parse(req.body);
+        return db.transaction(async (tx) => {
+          const doc = (
+            await tx.query<any>(
+              "SELECT * FROM documents WHERE id=$1 FOR UPDATE",
+              [String(req.params.id)],
+            )
+          ).rows[0];
+          if (!doc) fail(404, "DOCUMENT_NOT_FOUND");
+          if (doc.status !== "DRAFT") fail(409, "ISSUED_DOCUMENT_IMMUTABLE");
+          if (doc.revision !== d.expectedRevision)
+            fail(409, "REVISION_CONFLICT");
+          if (
+            !(
+              await tx.query(
+                "SELECT id FROM milestones WHERE id=$1 AND client_id=$2",
+                [d.milestoneId, doc.client_id],
+              )
+            ).rows.length
+          )
+            fail(400, "MILESTONE_CLIENT_MISMATCH");
+          const r = await tx.query(
+            "UPDATE document_lines SET milestone_id=$1,description=$2,quantity=$3,unit_rwf=$4,tax_bps=$5 WHERE id=$6 AND document_id=$7 RETURNING id",
+            [
+              d.milestoneId,
+              d.description,
+              d.quantity,
+              d.unitRwf,
+              d.taxBps,
+              String(req.params.lineId),
+              doc.id,
+            ],
+          );
+          if (!r.rows.length) fail(404, "LINE_NOT_FOUND");
+          await tx.query(
+            "UPDATE documents SET revision=revision+1 WHERE id=$1",
+            [doc.id],
+          );
+          await audit(tx, user, "DRAFT_EDITED", { id: doc.id });
+          return { ok: true };
+        });
+      },
+    },
+    {
+      method: "POST",
+      path: "documents/:id/issue",
+      roles: ["ADMIN", "BILLING"],
+      handle: async ({ req, user }) => {
+        const d = z
+            .object({
+              idempotencyKey: Key,
+              expectedRevision: z.number().int().positive(),
+            })
+            .strict()
+            .parse(req.body),
+          id = String(req.params.id);
+        return command(
+          user,
+          d.idempotencyKey,
+          { action: "issue", id, ...d },
+          async (tx) => {
+            const r = (
+              await tx.query<any>(
+                "SELECT revision FROM documents WHERE id=$1 FOR UPDATE",
+                [id],
+              )
+            ).rows[0];
+            if (!r) fail(404, "DOCUMENT_NOT_FOUND");
+            if (r.revision !== d.expectedRevision)
+              fail(409, "REVISION_CONFLICT");
+            return issue(tx, id, user);
+          },
+        );
+      },
+    },
+    {
+      method: "POST",
+      path: "documents/:id/payments",
+      roles: ["ADMIN", "BILLING"],
+      handle: async ({ req, user }) => {
+        const d = z
+            .object({
+              idempotencyKey: Key,
+              amountRwf: z.number().int().min(1).max(100000000000000),
+              reference: z.string().trim().min(3).max(100),
+              receivedOn: Day,
+            })
+            .strict()
+            .parse(req.body),
+          id = String(req.params.id);
+        return command(
+          user,
+          d.idempotencyKey,
+          { action: "payment", id, ...d },
+          async (tx) => {
+            const doc = (
+              await tx.query<any>(
+                "SELECT * FROM documents WHERE id=$1 FOR UPDATE",
+                [id],
+              )
+            ).rows[0];
+            if (!doc || doc.kind !== "INVOICE" || doc.status !== "ISSUED")
+              fail(409, "ISSUED_INVOICE_REQUIRED");
+            if (BigInt(d.amountRwf) > (await balance(tx, id)))
+              fail(409, "PAYMENT_EXCEEDS_BALANCE");
+            const paymentId = uid("pay");
+            await tx.query(
+              "INSERT INTO payments(id,document_id,amount_rwf,reference,received_on) VALUES($1,$2,$3,$4,$5)",
+              [paymentId, id, d.amountRwf, d.reference, d.receivedOn],
+            );
