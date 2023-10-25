@@ -62,3 +62,68 @@ it("matches 600 independent Python Fraction tax and cumulative credit-apportionm
     execFileSync("python3", ["scripts/money_oracle.py"], { encoding: "utf8" }),
   );
   expect(vectors).toHaveLength(600);
+  for (const v of vectors) {
+    expect(
+      totalLines([
+        {
+          id: "x",
+          description: "oracle",
+          quantity: v.qty,
+          unit_rwf: v.unit,
+          tax_bps: v.bps,
+          milestone_id: null,
+        },
+      ]).taxRwf,
+    ).toBe(v.tax);
+    const tax = BigInt(v.tax);
+    expect(
+      (
+        roundEven(tax * BigInt(v.credited + v.part), BigInt(v.qty)) -
+        roundEven(tax * BigInt(v.credited), BigInt(v.qty))
+      ).toString(),
+    ).toBe(v.creditTax);
+  }
+  expect(roundEven(5n, 2n)).toBe(2n);
+  expect(roundEven(7n, 2n)).toBe(4n);
+});
+it("allocates gapless transactional numbers through rollback and concurrent issue", async () => {
+  await expect(
+    service.db.transaction(async (tx) => {
+      await tx.query("SELECT allocate_document_number('INVOICE',2099)");
+      throw Error("forced rollback after allocation");
+    }),
+  ).rejects.toThrow("forced rollback");
+  expect(
+    (
+      await service.db.query<any>(
+        "SELECT allocate_document_number('INVOICE',2099) AS n",
+      )
+    ).rows[0].n,
+  ).toBe("INV-2099-00001");
+  main = await draft();
+  const other = await draft();
+  const results = await Promise.all([issue(main), issue(other, "ines")]);
+  expect(results.map((r) => r.status)).toEqual([201, 201]);
+  expect(results.map((r) => r.body.number).sort()).toEqual([
+    "INV-2023-00001",
+    "INV-2023-00002",
+  ]);
+});
+it("freezes issued headers and every line mutation, with canonical snapshot integrity", async () => {
+  const r = await get("documents/" + main);
+  expect(r.body.snapshotVerified).toBe(true);
+  expect(r.body.document.total_rwf.toString()).toBe("59000");
+  expect(
+    crypto
+      .createHash("sha256")
+      .update(canonical(r.body.document.snapshot))
+      .digest("hex"),
+  ).toBe(r.body.document.digest);
+  const l = r.body.lines[0];
+  const edit = await request(host)
+    .patch(base + "/documents/" + main + "/lines/" + l.id)
+    .set("Authorization", "Bearer " + tokens.sam)
+    .send({
+      milestoneId: "discovery",
+      description: "Silent rewrite",
+      quantity: 1,
