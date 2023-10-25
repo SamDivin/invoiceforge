@@ -127,3 +127,68 @@ it("freezes issued headers and every line mutation, with canonical snapshot inte
       milestoneId: "discovery",
       description: "Silent rewrite",
       quantity: 1,
+      unitRwf: 1,
+      taxBps: 0,
+      expectedRevision: 2,
+    });
+  expect(edit.body.error).toBe("ISSUED_DOCUMENT_IMMUTABLE");
+  await expect(
+    service.db.query("UPDATE documents SET due_on='2024-01-01' WHERE id=$1", [
+      main,
+    ]),
+  ).rejects.toThrow(/ISSUED_DOCUMENT_IMMUTABLE/);
+  await expect(
+    service.db.query("DELETE FROM document_lines WHERE document_id=$1", [main]),
+  ).rejects.toThrow(/ISSUED_LINES_IMMUTABLE/);
+  await expect(
+    service.db.query(
+      "INSERT INTO document_lines(id,document_id,description,quantity,unit_rwf,tax_bps) VALUES('late',$1,'Late insertion',1,1,0)",
+      [main],
+    ),
+  ).rejects.toThrow(/ISSUED_LINES_IMMUTABLE/);
+});
+it("issues linked credit notes with original pricing, quantity caps and idempotent retries", async () => {
+  const r = await get("documents/" + main),
+    body = {
+      reason: "Milestone scope reduced",
+      idempotencyKey: key(),
+      lines: [{ sourceLineId: r.body.lines[0].id, quantity: 1 }],
+    };
+  const c = await post("documents/" + main + "/credits", body);
+  expect(c.status).toBe(201);
+  expect(c.body.number).toBe("CN-2023-00001");
+  expect((await post("documents/" + main + "/credits", body)).body.id).toBe(
+    c.body.id,
+  );
+  const credit = await get("documents/" + c.body.id);
+  expect(credit.body.document.parent_id).toBe(main);
+  expect(credit.body.document.total_rwf.toString()).toBe("29500");
+  expect(
+    (
+      await post("documents/" + main + "/credits", {
+        ...body,
+        idempotencyKey: key(),
+        lines: [{ sourceLineId: r.body.lines[0].id, quantity: 2 }],
+      })
+    ).status,
+  ).toBe(409);
+});
+it("serializes racing payments, never overcollects and binds retries to their payload", async () => {
+  const d = {
+    idempotencyKey: key(),
+    amountRwf: 20000,
+    reference: "BANK-TEST",
+    receivedOn: "2023-10-15",
+  };
+  const r = await Promise.all([
+    post("documents/" + main + "/payments", d),
+    post(
+      "documents/" + main + "/payments",
+      { ...d, idempotencyKey: key() },
+      "ines",
+    ),
+  ]);
+  expect(r.map((v) => v.status).sort()).toEqual([201, 409]);
+  const paid = (await get("documents/" + main)).body.payments;
+  expect(paid).toHaveLength(1);
+  const successful = r[0].status === 201 ? "sam" : "ines";
