@@ -419,3 +419,144 @@ export async function createService(
               "INSERT INTO payments(id,document_id,amount_rwf,reference,received_on) VALUES($1,$2,$3,$4,$5)",
               [paymentId, id, d.amountRwf, d.reference, d.receivedOn],
             );
+            await audit(tx, user, "PAYMENT_RECORDED", {
+              id,
+              paymentId,
+              amountRwf: d.amountRwf,
+            });
+            return { id: paymentId };
+          },
+        );
+      },
+    },
+    {
+      method: "POST",
+      path: "documents/:id/credits",
+      roles: ["ADMIN", "BILLING"],
+      handle: async ({ req, user }) => {
+        const d = z
+            .object({
+              idempotencyKey: Key,
+              reason: z.string().trim().min(5).max(150),
+              lines: z
+                .array(
+                  z
+                    .object({
+                      sourceLineId: z.string(),
+                      quantity: z.number().int().min(1).max(1000),
+                    })
+                    .strict(),
+                )
+                .min(1)
+                .max(30),
+            })
+            .strict()
+            .parse(req.body),
+          parentId = String(req.params.id);
+        if (new Set(d.lines.map((l) => l.sourceLineId)).size !== d.lines.length)
+          fail(400, "DUPLICATE_CREDIT_LINE");
+        return command(
+          user,
+          d.idempotencyKey,
+          { action: "credit", parentId, ...d },
+          async (tx) => {
+            const parent = (
+              await tx.query<any>(
+                "SELECT * FROM documents WHERE id=$1 FOR UPDATE",
+                [parentId],
+              )
+            ).rows[0];
+            if (
+              !parent ||
+              parent.status !== "ISSUED" ||
+              parent.kind !== "INVOICE"
+            )
+              fail(409, "ISSUED_INVOICE_REQUIRED");
+            const id = uid("credit");
+            await tx.query(
+              "INSERT INTO documents(id,kind,parent_id,client_id,due_on) VALUES($1,'CREDIT_NOTE',$2,$3,$4)",
+              [id, parentId, parent.client_id, parent.due_on],
+            );
+            const creditLines: Line[] = [];
+            for (const [i, l] of d.lines.entries()) {
+              const source = (
+                await tx.query<Line>(
+                  "SELECT * FROM document_lines WHERE id=$1 AND document_id=$2",
+                  [l.sourceLineId, parentId],
+                )
+              ).rows[0];
+              if (!source) fail(400, "INVALID_CREDIT_SOURCE");
+              const credited = (
+                await tx.query<any>(
+                  "SELECT COALESCE(sum(l.quantity),0) AS n FROM document_lines l JOIN documents d ON d.id=l.document_id WHERE l.source_line_id=$1 AND d.status='ISSUED'",
+                  [source.id],
+                )
+              ).rows[0].n;
+              if (
+                BigInt(credited) + BigInt(l.quantity) >
+                BigInt(source.quantity)
+              )
+                fail(409, "CREDIT_QUANTITY_EXCEEDED");
+              const sourceTax = roundEven(
+                  BigInt(source.quantity) *
+                    BigInt(source.unit_rwf) *
+                    BigInt(source.tax_bps),
+                  10000n,
+                ),
+                fixedTax =
+                  roundEven(
+                    sourceTax * (BigInt(credited) + BigInt(l.quantity)),
+                    BigInt(source.quantity),
+                  ) -
+                  roundEven(
+                    sourceTax * BigInt(credited),
+                    BigInt(source.quantity),
+                  );
+              const line = {
+                ...source,
+                id: id + "-line-" + i,
+                quantity: l.quantity,
+                source_line_id: source.id,
+                fixed_tax_rwf: fixedTax.toString(),
+                description: d.reason + " / " + source.description,
+              };
+              creditLines.push(line);
+              await tx.query(
+                "INSERT INTO document_lines(id,document_id,milestone_id,source_line_id,description,quantity,unit_rwf,tax_bps,fixed_tax_rwf) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                [
+                  line.id,
+                  id,
+                  source.milestone_id,
+                  source.id,
+                  line.description,
+                  l.quantity,
+                  source.unit_rwf,
+                  source.tax_bps,
+                  line.fixed_tax_rwf,
+                ],
+              );
+            }
+            if (
+              BigInt(totalLines(creditLines).totalRwf) >
+              (await balance(tx, parentId))
+            )
+              fail(409, "CREDIT_EXCEEDS_UNPAID_BALANCE");
+            return issue(tx, id, user);
+          },
+        );
+      },
+    },
+  ];
+  const result = await runtime({
+    db,
+    root: ROOT,
+    slug: "invoiceforge",
+    users: [
+      { id: "sam", name: "Sam Divin", role: "ADMIN" },
+      { id: "ines", name: "Inès Keza", role: "BILLING" },
+      { id: "leo", name: "Léo Mugisha", role: "VIEWER" },
+    ],
+    routes,
+  });
+  return { ...result, db };
+}
