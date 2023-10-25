@@ -24,3 +24,16 @@ export function totalLines(lines: Line[]) {
           : roundEven(base * BigInt(l.tax_bps), 10000n);
     subtotal += base;
     tax += t;
+    return {
+      ...l,
+      subtotalRwf: base.toString(),
+      taxRwf: t.toString(),
+      totalRwf: (base + t).toString(),
+    };
+  });
+  return {
+    lines: items,
+    subtotalRwf: subtotal.toString(),
+    taxRwf: tax.toString(),
+    totalRwf: (subtotal + tax).toString(),
+  };
