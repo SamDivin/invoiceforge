@@ -138,3 +138,144 @@ export async function createService(
         id,
         kind: doc.kind,
         parentId: doc.parent_id,
+        number,
+        client,
+        issuedAt: stamp,
+        dueOn:
+          doc.due_on instanceof Date
+            ? doc.due_on.toISOString().slice(0, 10)
+            : String(doc.due_on).slice(0, 10),
+        currency: "RWF",
+        rounding: "HALF_EVEN_PER_LINE",
+        ...totals,
+      },
+      digest = hash(canonical(snapshot));
+    await tx.query(
+      "UPDATE documents SET status='ISSUED',number=$1,issued_at=$2,revision=revision+1,subtotal_rwf=$3,tax_rwf=$4,total_rwf=$5,snapshot=$6,digest=$7 WHERE id=$8",
+      [
+        number,
+        stamp,
+        totals.subtotalRwf,
+        totals.taxRwf,
+        totals.totalRwf,
+        JSON.stringify(snapshot),
+        digest,
+        id,
+      ],
+    );
+    await audit(
+      tx,
+      user,
+      doc.kind === "INVOICE" ? "INVOICE_ISSUED" : "CREDIT_NOTE_ISSUED",
+      { id, number, digest },
+    );
+    return { id, number, digest };
+  }
+  async function balance(tx: Tx, id: string) {
+    const r = (
+      await tx.query<any>(
+        "SELECT d.total_rwf,COALESCE((SELECT sum(amount_rwf) FROM payments WHERE document_id=d.id),0) AS paid,COALESCE((SELECT sum(total_rwf) FROM documents WHERE parent_id=d.id AND status='ISSUED'),0) AS credited FROM documents d WHERE d.id=$1",
+        [id],
+      )
+    ).rows[0];
+    return BigInt(r.total_rwf) - BigInt(r.paid) - BigInt(r.credited);
+  }
+  const routes: Route[] = [
+    {
+      method: "GET",
+      path: "workspace",
+      handle: async () => ({
+        documents: (
+          await db.query(
+            "SELECT d.*,c.name AS client_name,COALESCE((SELECT sum(amount_rwf) FROM payments p WHERE p.document_id=d.id),0) AS paid_rwf,COALESCE((SELECT sum(total_rwf) FROM documents n WHERE n.parent_id=d.id AND n.status='ISSUED'),0) AS credited_rwf FROM documents d JOIN clients c ON c.id=d.client_id ORDER BY d.created_at DESC,d.id",
+          )
+        ).rows,
+        clients: (await db.query("SELECT * FROM clients ORDER BY name")).rows,
+        milestones: (await db.query("SELECT * FROM milestones ORDER BY id"))
+          .rows,
+        counters: (
+          await db.query("SELECT * FROM number_counters ORDER BY year,kind")
+        ).rows,
+        events: (
+          await db.query("SELECT * FROM activity ORDER BY seq DESC LIMIT 12")
+        ).rows,
+      }),
+    },
+    {
+      method: "GET",
+      path: "documents/:id",
+      handle: async ({ req }) => {
+        const document = (
+          await db.query<any>("SELECT * FROM documents WHERE id=$1", [
+            String(req.params.id),
+          ])
+        ).rows[0];
+        if (!document) fail(404, "DOCUMENT_NOT_FOUND");
+        const lines = (
+          await db.query<Line>(
+            "SELECT * FROM document_lines WHERE document_id=$1 ORDER BY id",
+            [document.id],
+          )
+        ).rows;
+        return {
+          document,
+          lines,
+          preview: totalLines(lines),
+          payments: (
+            await db.query(
+              "SELECT * FROM payments WHERE document_id=$1 ORDER BY created_at DESC",
+              [document.id],
+            )
+          ).rows,
+          credits: (
+            await db.query(
+              "SELECT id,number,total_rwf FROM documents WHERE parent_id=$1",
+              [document.id],
+            )
+          ).rows,
+          snapshotVerified: document.snapshot
+            ? hash(canonical(document.snapshot)) === document.digest
+            : null,
+        };
+      },
+    },
+    {
+      method: "POST",
+      path: "documents",
+      roles: ["ADMIN", "BILLING"],
+      handle: async ({ req, user }) => {
+        const d = z
+          .object({
+            clientId: z.string(),
+            dueOn: Day,
+            lines: z.array(LineInput).min(1).max(30),
+            idempotencyKey: Key,
+          })
+          .strict()
+          .parse(req.body);
+        return command(
+          user,
+          d.idempotencyKey,
+          { action: "create", ...d },
+          async (tx) => {
+            if (
+              !(
+                await tx.query("SELECT id FROM clients WHERE id=$1", [
+                  d.clientId,
+                ])
+              ).rows.length
+            )
+              fail(404, "CLIENT_NOT_FOUND");
+            const id = uid("draft");
+            await tx.query(
+              "INSERT INTO documents(id,kind,client_id,due_on) VALUES($1,'INVOICE',$2,$3)",
+              [id, d.clientId, d.dueOn],
+            );
+            for (const [i, l] of d.lines.entries()) {
+              if (
+                !(
+                  await tx.query(
+                    "SELECT id FROM milestones WHERE id=$1 AND client_id=$2",
+                    [l.milestoneId, d.clientId],
+                  )
+                ).rows.length
