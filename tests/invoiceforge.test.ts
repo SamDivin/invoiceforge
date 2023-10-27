@@ -192,3 +192,68 @@ it("serializes racing payments, never overcollects and binds retries to their pa
   const paid = (await get("documents/" + main)).body.payments;
   expect(paid).toHaveLength(1);
   const successful = r[0].status === 201 ? "sam" : "ines";
+  if (successful === "sam") {
+    expect((await post("documents/" + main + "/payments", d)).status).toBe(201);
+    expect(
+      (await post("documents/" + main + "/payments", { ...d, amountRwf: 1 }))
+        .status,
+    ).toBe(409);
+  }
+  await expect(service.db.query("DELETE FROM payments")).rejects.toThrow(
+    /PAYMENT_IMMUTABLE/,
+  );
+});
+it("apportions rounded credit tax cumulatively so a full series reconciles exactly", async () => {
+  const id = await draft(1, 3, 2500);
+  await issue(id);
+  const l = (await get("documents/" + id)).body.lines[0];
+  let total = 0;
+  for (let i = 0; i < 3; i++) {
+    const c = await post("documents/" + id + "/credits", {
+      idempotencyKey: key(),
+      reason: "Exact rounding test",
+      lines: [{ sourceLineId: l.id, quantity: 1 }],
+    });
+    expect(c.status).toBe(201);
+    total += Number(
+      (await get("documents/" + c.body.id)).body.document.total_rwf,
+    );
+  }
+  expect(total).toBe(4);
+});
+it("denies viewer writes, mismatched milestones, spoofed totals and unauthenticated reads", async () => {
+  expect((await request(host).get(base + "/workspace")).status).toBe(401);
+  expect(
+    (
+      await post(
+        "documents",
+        {
+          clientId: "kivu",
+          dueOn: "2023-11-15",
+          idempotencyKey: key(),
+          lines: [],
+        },
+        "leo",
+      )
+    ).status,
+  ).toBe(403);
+  const d = {
+    clientId: "kivu",
+    dueOn: "2023-11-15",
+    idempotencyKey: key(),
+    lines: [
+      {
+        milestoneId: "green-build",
+        description: "Wrong client line",
+        quantity: 1,
+        unitRwf: 10,
+        taxBps: 0,
+      },
+    ],
+  };
+  expect((await post("documents", d)).status).toBe(400);
+  expect((await post("documents", { ...d, total: 0 })).status).toBe(400);
+  await expect(service.db.query("DELETE FROM activity")).rejects.toThrow(
+    /AUDIT_IMMUTABLE/,
+  );
+});
