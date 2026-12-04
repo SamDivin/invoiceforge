@@ -1,6 +1,6 @@
 # InvoiceForge
 
-> **Current repository status:** Public personal repository [SamDivin/invoiceforge](https://github.com/SamDivin/invoiceforge). [Publication and timeline provenance](docs/PUBLICATION.md). Earlier pending-publication notes below are retained local-handover snapshots, superseded by this record.
+**Repository:** [invoiceforge](https://github.com/SamDivin/invoiceforge) · **Public** · [Publication & timeline provenance](docs/PUBLICATION.md)
 
 **Month 22 / 48 · Q4 2023 retrospective curriculum · verified local implementation**
 
@@ -54,8 +54,6 @@ InvoiceForge also compares 600 deterministic vectors against an independent Pyth
 Tax rates and invoice layouts are illustrative, not Rwanda statutory guidance or invoice certification. Credit notes in this build are capped by remaining unpaid balance and original line quantities; paid-invoice refunds/overpayment liabilities, foreign currency, tax filing, client provisioning and payment reversal workflows are not implemented. Document numbers are gapless within the app's committed issue path, per kind/year; database owners can bypass controls. A serialized counter trades throughput for continuity. No distributed retry queue or high-volume issuance/load result is claimed.
 
 Docker/Compose manifests are provided but were **not executed** in this sandbox. Rebuild the checked-in frontend export before packaging frontend changes. Provision production identity, reviewed schema migrations, a least-privilege runtime role, TLS, secret management, backup/restore drills, monitoring and independent load/security testing before using real data. The provided schema initialization is a demonstration bootstrap, not a production migration history.
-
-**Publication:** Pending renewed authentication. Planned personal owner `SamDivin`, visibility **Public**. No organization, Q4 remote, historical commit graph, PR or Issue has been created by this batch.
 
 ### PostgreSQL / Compose
 
